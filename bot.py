@@ -10,17 +10,14 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.constants import ParseMode
 from telegram.ext import (
     ApplicationBuilder,
-CommandHandler,
     MessageHandler,
     CallbackQueryHandler,
     ContextTypes,
     filters,
 )
 
-
-BOT_TOKEN = os.environ.get("BOT_TOKEN")
-ADMINS = ["Raj1235567"]
-GROUP_ID = -1004453206070
+BOT_TOKEN = "9011260716:AAGYT2mI36SQvqK9aRi2wIdmzXrtBz-NjmE"
+ADMINS = ["raj1235567"]
 COMMISSION_PERCENT = 10
 PORT = int(os.environ.get("PORT", 10000))
 
@@ -109,13 +106,17 @@ def get_or_create_user(user):
     return row
 
 def get_or_create_by_username(uname_raw):
-  clean = uname_raw.lower().replace("@", "").strip()
-  c.execute('SELECT * FROM users WHERE LOWER(username) = ?', (clean,))
-  row = c.fetchone()
-  if row:
-    return row
-  return None
-
+    clean = uname_raw.lower().replace("@", "").strip()
+    c.execute("SELECT * FROM users WHERE LOWER(username) = ?", (clean,))
+    row = c.fetchone()
+    if row:
+        return row
+    dummy_uid = abs(hash(clean)) % (10**9)
+    c.execute("INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
+              (dummy_uid, clean, clean))
+    db.commit()
+    c.execute("SELECT * FROM users WHERE user_id = ?", (dummy_uid,))
+    return c.fetchone()
 
 def update_bal(user_id, new_bal):
     c.execute("UPDATE users SET balance = ? WHERE user_id = ?", (float(new_bal), user_id))
@@ -527,9 +528,7 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 clean = [update.message.message_id, replied.message_id, replied.reply_to_message.message_id]
                 await create_table_match(context, chat_id, u1, u2, final_amt, final_cond, clean)
                 return
-async def handle_cmds(update, context):
-    pass
-    
+
 def main():
     Thread(target=run_server, daemon=True).start()
     app = ApplicationBuilder().token(BOT_TOKEN).build()
@@ -537,7 +536,6 @@ def main():
     app.add_handler(MessageHandler(filters.PHOTO, photo_cleaner))
     app.add_handler(MessageHandler(filters.TEXT, router))
     logging.info("Royal Rollers Engine Live!")
-    app.add_handler(CommandHandler(["add", "table", "cut"], handle_cmds))
     app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
