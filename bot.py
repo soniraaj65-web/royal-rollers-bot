@@ -16,7 +16,7 @@ from telegram.ext import (
     filters,
 )
 
-BOT_TOKEN = "9011260716:AAGYT2mI36SQvqK9aRi2wIdmzXrtBz-NjmE"
+BOT_TOKEN = "9011260716:AAH-B3VjNKMrKpnl8GPf7d_-tYBL8bOpafk"
 ADMINS = ["raj1235567"]
 COMMISSION_PERCENT = 10
 PORT = int(os.environ.get("PORT", 10000))
