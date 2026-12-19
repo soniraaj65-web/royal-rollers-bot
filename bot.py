@@ -17,7 +17,7 @@ from telegram.ext import (
 )
 
 BOT_TOKEN = "9011260716:AAH-B3VjNKMrKpnl8GPf7d_-tYBL8bOpafk"
-ADMINS = ["raj1235567", "6905071665"]
+ADMINS = ["raj1235567"]
 COMMISSION_PERCENT = 10
 PORT = int(os.environ.get("PORT", 10000))
 
@@ -98,8 +98,7 @@ def get_or_create_user(user):
         c.execute("INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
                   (uid, uname, fname))
         db.commit()
-        c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))row—
-  
+        c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
         row = c.fetchone()
     else:
         c.execute("UPDATE users SET username = ?, name = ? WHERE user_id = ?", (uname, fname, uid))
@@ -506,7 +505,7 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
     mentions = re.findall(r"@([a-zA-Z0-9_]+)", raw)
-    cleaned_line = re.sub(r"@[a-zA-Z0-9_]+", "", raw).strip()
+   cleaned_line = re.sub(r"@[a-zA-Z0-9_]+", "", raw).strip()
     amt, cond = parse_amount_and_condition(cleaned_line)
 
     if is_admin and len(mentions) >= 2 and amt and amt >= 10.0:
