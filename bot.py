@@ -99,7 +99,7 @@ def get_or_create_user(user):
                   (uid, uname, fname))
         db.commit()
         c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))row—
-        c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
+  
         row = c.fetchone()
     else:
         c.execute("UPDATE users SET username = ?, name = ? WHERE user_id = ?", (uname, fname, uid))
