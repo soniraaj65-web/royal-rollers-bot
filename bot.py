@@ -98,6 +98,7 @@ def get_or_create_user(user):
         c.execute("INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
                   (uid, uname, fname))
         db.commit()
+        c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))row—
         c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
         row = c.fetchone()
     else:
