@@ -16,7 +16,7 @@ from telegram.ext import (
     filters,
 )
 
-BOT_TOKEN = "9011260716:AAH-B3VjNKMrKpnl8GPf7d_-tYBL8bOpafk"
+BOT_TOKEN = "9011260716:AAGYT2mI36SQvqK9aRi2wIdmzXrtBz-NjmE"
 ADMINS = ["raj1235567"]
 COMMISSION_PERCENT = 10
 PORT = int(os.environ.get("PORT", 10000))
@@ -358,7 +358,6 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 pass
         await sync_sheet(query.message.chat_id, context)
         await query.answer("Match Canceled!")
-
         if t_msg_id:
             asyncio.create_task(delayed_delete(context, query.message.chat_id, t_msg_id, 60))
         if est_msg_id:
@@ -505,7 +504,7 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
 
     mentions = re.findall(r"@([a-zA-Z0-9_]+)", raw)
-   cleaned_line = re.sub(r"@[a-zA-Z0-9_]+", "", raw).strip()
+    cleaned_line = re.sub(r"@[a-zA-Z0-9_]+", "", raw).strip()
     amt, cond = parse_amount_and_condition(cleaned_line)
 
     if is_admin and len(mentions) >= 2 and amt and amt >= 10.0:
