@@ -533,7 +533,8 @@ def main():
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.PHOTO, photo_cleaner))
     app.add_handler(MessageHandler(filters.TEXT, router))
-    logging.info("Royal Rollers Engine Live!") app.add_handler(CommandHandler(["add", "table", "cut"], handle_cmds))
+    logging.info("Royal Rollers Engine Live!")
+    app.add_handler(CommandHandler(["add", "table", "cut"], handle_cmds))
     app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES)
 
 if __name__ == "__main__":
