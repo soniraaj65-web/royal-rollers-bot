@@ -16,8 +16,9 @@ from telegram.ext import (
     filters,
 )
 
-BOT_TOKEN = "9011260716:AAH-B3VjNKMrKpnl8GPf7d_-tYBL8bOpafk"
-ADMINS = ["raj1235567,8294764625"]
+BOT_TOKEN = os.environ.get("BOT_TOKEN", "9011260716:AAGYT2mI36SQvqK9aRi2wIdmzXrtBz-NjmE")
+ADMINS = ["raj1235567"]
+ADMIN_IDS = [8294764625]
 COMMISSION_PERCENT = 10
 PORT = int(os.environ.get("PORT", 10000))
 
@@ -95,8 +96,10 @@ def get_or_create_user(user):
     c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
     row = c.fetchone()
     if not row:
-        c.execute("INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
-                  (uid, uname, fname))
+        c.execute(
+            "INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
+            (uid, uname, fname),
+        )
         db.commit()
         c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
         row = c.fetchone()
@@ -112,8 +115,10 @@ def get_or_create_by_username(uname_raw):
     if row:
         return row
     dummy_uid = abs(hash(clean)) % (10**9)
-    c.execute("INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
-              (dummy_uid, clean, clean))
+    c.execute(
+        "INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
+        (dummy_uid, clean, clean),
+    )
     db.commit()
     c.execute("SELECT * FROM users WHERE user_id = ?", (dummy_uid,))
     return c.fetchone()
@@ -122,22 +127,26 @@ def update_bal(user_id, new_bal):
     c.execute("UPDATE users SET balance = ? WHERE user_id = ?", (float(new_bal), user_id))
     db.commit()
 
+def is_bot_admin(user):
+    uname = (user.username or user.first_name or "").lower().replace("@", "")
+    return (user.id in ADMIN_IDS) or (uname in ADMINS)
+
 def parse_amount_and_condition(text):
     if not text:
         return None, "full"
-    
+
     match = re.search(r"(\d+(?:\.\d+)?\s*k|\d+(?:\.\d+)?)(.*)", text, re.IGNORECASE)
     if not match:
         return None, "full"
-    
+
     amt_raw = match.group(1).strip().lower()
     rem = match.group(2).strip()
-    
+
     if "k" in amt_raw:
         amt = float(amt_raw.replace("k", "")) * 1000.0
     else:
         amt = float(amt_raw)
-        
+
     cond = rem if rem else "full"
     cond = re.sub(r"^([✅\-\:\s]+)", "", cond).strip()
     if not cond:
@@ -160,7 +169,6 @@ async def safe_delete(context: ContextTypes.DEFAULT_TYPE, chat_id, message_id):
 async def delayed_delete(context: ContextTypes.DEFAULT_TYPE, chat_id, message_id, delay=60):
     await asyncio.sleep(delay)
     await safe_delete(context, chat_id, message_id)
-
 def generate_sheet():
     c.execute("SELECT name, username, balance FROM users WHERE balance != 0 ORDER BY balance DESC")
     rows = c.fetchall()
@@ -176,7 +184,7 @@ def generate_sheet():
         text += "Sabhi accounts filhal clear hain (₹0.0).\n"
     else:
         for idx, r in enumerate(rows, start=1):
-            disp = f"@{r['username']}" if r['username'] else r['name']
+            disp = f"@{r['username']}" if r["username"] else r["name"]
             dot = "🟢" if r["balance"] >= 0 else "🔴"
             text += f"{idx:02d}. {dot} {disp}: ₹{r['balance']:.1f}\n"
 
@@ -194,7 +202,7 @@ async def sync_sheet(chat_id, context: ContextTypes.DEFAULT_TYPE):
             await context.bot.edit_message_text(
                 chat_id=chat_id,
                 message_id=PINNED_SHEET_MSG_ID,
-                text=generate_sheet()
+                text=generate_sheet(),
             )
         except Exception:
             pass
@@ -238,8 +246,10 @@ async def create_table_match(context: ContextTypes.DEFAULT_TYPE, chat_id, u1_row
         pass
     await asyncio.sleep(0.3)
 
-    c.execute("INSERT INTO games (table_no, host_id, host_name, opp_id, opp_name, amount, condition, status, table_msg_id, estimate_msg_id, chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'PLAYING', NULL, NULL, ?)",
-              (t_num, h_id, h_disp, o_id, o_disp, amt, cond_text, chat_id))
+    c.execute(
+        "INSERT INTO games (table_no, host_id, host_name, opp_id, opp_name, amount, condition, status, table_msg_id, estimate_msg_id, chat_id) VALUES (?, ?, ?, ?, ?, ?, ?, 'PLAYING', NULL, NULL, ?)",
+        (t_num, h_id, h_disp, o_id, o_disp, amt, cond_text, chat_id),
+    )
     gid = c.lastrowid
     c.execute("UPDATE users SET in_match = 1 WHERE user_id IN (?, ?)", (h_id, o_id))
     db.commit()
@@ -248,8 +258,8 @@ async def create_table_match(context: ContextTypes.DEFAULT_TYPE, chat_id, u1_row
         [InlineKeyboardButton("🛑 Cancel This Table", callback_data=f"cancel:{gid}")],
         [
             InlineKeyboardButton("🏆 #1 Won...", callback_data=f"win1:{gid}"),
-            InlineKeyboardButton("🏆 #2 Won...", callback_data=f"win2:{gid}")
-        ]
+            InlineKeyboardButton("🏆 #2 Won...", callback_data=f"win2:{gid}"),
+        ],
     ])
     amt_str = f"{int(amt)}" if amt.is_integer() else f"{amt:.1f}"
     card1_text = (
@@ -283,15 +293,17 @@ async def create_table_match(context: ContextTypes.DEFAULT_TYPE, chat_id, u1_row
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     user = query.from_user
-    user_clean = (user.username or user.first_name or "").lower().replace("@", "")
 
     if query.data.startswith("details:"):
         uid = int(query.data.split(":")[1])
         c.execute("SELECT * FROM users WHERE user_id = ?", (uid,))
         r = c.fetchone()
         if r:
-            disp = f"@{r['username']}" if r['username'] else r['name']
-            await query.answer(f"👤 {disp}\n💵 Balance: ₹{r['balance']:.1f}\n⌛ In-Match: {'True' if r['in_match'] else 'False'}", show_alert=True)
+            disp = f"@{r['username']}" if r["username"] else r["name"]
+            await query.answer(
+                f"👤 {disp}\n💵 Balance: ₹{r['balance']:.1f}\n⌛ In-Match: {'True' if r['in_match'] else 'False'}",
+                show_alert=True,
+            )
         else:
             await query.answer("Record nahi mila!", show_alert=True)
         return
@@ -321,9 +333,9 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     try:
         cm = await context.bot.get_chat_member(query.message.chat_id, user.id)
-        is_admin = (user_clean in ADMINS) or (cm.status in ["administrator", "creator"])
+        is_admin = is_bot_admin(user) or (cm.status in ["administrator", "creator"])
     except Exception:
-        is_admin = user_clean in ADMINS
+        is_admin = is_bot_admin(user)
 
     if not is_admin:
         await query.answer("❌ Only Admins can settle or cancel!", show_alert=True)
@@ -353,7 +365,12 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"🟢 {h_name} refund:\n➔ {hb:.1f}\n\n"
                     f"🟢 {o_name} refund:\n➔ {ob:.1f}"
                 )
-                await context.bot.edit_message_text(chat_id=query.message.chat_id, message_id=est_msg_id, text=card2_cancel, parse_mode=ParseMode.HTML)
+                await context.bot.edit_message_text(
+                    chat_id=query.message.chat_id,
+                    message_id=est_msg_id,
+                    text=card2_cancel,
+                    parse_mode=ParseMode.HTML,
+                )
             except Exception:
                 pass
         await sync_sheet(query.message.chat_id, context)
@@ -386,11 +403,19 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     f"👑 Winner: {wname}\n"
                     f"Credited: +₹{win_amt:.1f} ➔ ₹{wb:.1f}"
                 )
-                await context.bot.edit_message_text(chat_id=query.message.chat_id, message_id=est_msg_id, text=card2_settled, parse_mode=ParseMode.HTML)
+                await context.bot.edit_message_text(
+                    chat_id=query.message.chat_id,
+                    message_id=est_msg_id,
+                    text=card2_settled,
+                    parse_mode=ParseMode.HTML,
+                )
             except Exception:
                 pass
 
-        w_msg = await query.message.reply_text(f"🏆 TABLE #{table_no} WINNER!\n👑 {wname} won ₹{win_amt:.1f} (10% Club Commission Deducted).", parse_mode=ParseMode.HTML)
+        w_msg = await query.message.reply_text(
+            f"🏆 TABLE #{table_no} WINNER!\n👑 {wname} won ₹{win_amt:.1f} (10% Club Commission Deducted).",
+            parse_mode=ParseMode.HTML,
+        )
         await sync_sheet(query.message.chat_id, context)
 
         asyncio.create_task(delayed_delete(context, query.message.chat_id, w_msg.message_id, 60))
@@ -407,7 +432,6 @@ async def photo_cleaner(update: Update, context: ContextTypes.DEFAULT_TYPE):
         sender = update.effective_user
         if sender.is_bot or "rose" in (sender.username or "").lower():
             asyncio.create_task(delayed_delete(context, update.effective_chat.id, update.message.message_id, 60))
-
 async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global PINNED_SHEET_MSG_ID
     if not update.message or not update.message.text:
@@ -420,12 +444,11 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     u_self = get_or_create_user(sender)
 
-    sender_clean = (sender.username or sender.first_name or "").lower().replace("@", "")
     try:
         cm = await context.bot.get_chat_member(chat_id, sender.id)
-        is_admin = (sender_clean in ADMINS) or (cm.status in ["administrator", "creator"])
+        is_admin = is_bot_admin(sender) or (cm.status in ["administrator", "creator"])
     except Exception:
-        is_admin = sender_clean in ADMINS
+        is_admin = is_bot_admin(sender)
 
     clean_cmd = text.lstrip("/").strip()
 
@@ -449,7 +472,7 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     calc_match = re.match(r"^(\d+(?:\.\d+)?)\s*([\+\-\*\/])\s*(\d+(?:\.\d+)?)$", text)
     if calc_match:
         n1, op, n2 = float(calc_match.group(1)), calc_match.group(2), float(calc_match.group(3))
-        res = n1 + n2 if op == '+' else n1 - n2 if op == '-' else n1 * n2 if op == '*' else (n1 / n2 if n2 != 0 else 0)
+        res = n1 + n2 if op == "+" else n1 - n2 if op == "-" else n1 * n2 if op == "*" else (n1 / n2 if n2 != 0 else 0)
         res_str = f"{int(res)}" if res.is_integer() else f"{res:.2f}"
         msg = await update.message.reply_text(f"{raw} = {res_str}")
         asyncio.create_task(delayed_delete(context, chat_id, msg.message_id, 45))
