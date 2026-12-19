@@ -527,7 +527,9 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 clean = [update.message.message_id, replied.message_id, replied.reply_to_message.message_id]
                 await create_table_match(context, chat_id, u1, u2, final_amt, final_cond, clean)
                 return
-
+async def handle_cmds(update, context):
+    pass
+    
 def main():
     Thread(target=run_server, daemon=True).start()
     app = ApplicationBuilder().token(BOT_TOKEN).build()
