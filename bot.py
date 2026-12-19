@@ -107,17 +107,13 @@ def get_or_create_user(user):
     return row
 
 def get_or_create_by_username(uname_raw):
-    clean = uname_raw.lower().replace("@", "").strip()
-    c.execute("SELECT * FROM users WHERE LOWER(username) = ?", (clean,))
-    row = c.fetchone()
-    if row:
-        return row
-    dummy_uid = abs(hash(clean)) % (10**9)
-    c.execute("INSERT INTO users (user_id, username, name, balance, side_balance, in_match) VALUES (?, ?, ?, 0.0, 0.0, 0)",
-              (dummy_uid, clean, clean))
-    db.commit()
-    c.execute("SELECT * FROM users WHERE user_id = ?", (dummy_uid,))
-    return c.fetchone()
+  clean = uname_raw.lower().replace("@", "").strip()
+  c.execute('SELECT * FROM users WHERE LOWER(username) = ?', (clean,))
+  row = c.fetchone()
+  if row:
+    return row
+  return None
+
 
 def update_bal(user_id, new_bal):
     c.execute("UPDATE users SET balance = ? WHERE user_id = ?", (float(new_bal), user_id))
