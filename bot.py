@@ -15,6 +15,11 @@ from telegram.ext import (
     ContextTypes,
     filters,
 )
+@bot.message_handler(commands=['add', 'table', 'cut'])
+def handle_cmds(message):
+    if not is_allowed(message):
+        return
+    # baaki tera existing code
 
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 ADMINS = ["Raj1235567"]
