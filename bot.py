@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sqlite3
@@ -210,28 +211,93 @@ def build_table_card(
     )
 
 
-def build_table_keyboard(
+def build_table_markup_payload(
     match_id: int,
     p1_name: str,
     p2_name: str | None = None,
     status: str = "OPEN",
 ):
-    kb = InlineKeyboardMarkup()
     if status == "CLOSED":
-        return kb
+        return {"inline_keyboard": []}, InlineKeyboardMarkup()
+
+    rows = []
+    fallback = InlineKeyboardMarkup()
 
     if status == "OPEN" and not p2_name:
-        kb.add(InlineKeyboardButton("⚔️ Join Table", callback_data=f"join:{match_id}"))
+        rows.append([{"text": "⚔️ Join Table", "callback_data": f"join:{match_id}"}])
+        fallback.add(InlineKeyboardButton("⚔️ Join Table", callback_data=f"join:{match_id}"))
 
-    kb.add(InlineKeyboardButton("🛑 Cancel This Table", callback_data=f"cancel:{match_id}"))
+    # Red Cancel button (Bot API style="danger")
+    rows.append([
+        {
+            "text": "🛑 Cancel This Table",
+            "callback_data": f"cancel:{match_id}",
+            "style": "danger",
+        }
+    ])
+    fallback.add(InlineKeyboardButton("🛑 Cancel This Table", callback_data=f"cancel:{match_id}"))
 
-    w1_label = f"🏆 #1 Won ({p1_name[:12]})"
-    w2_label = f"🏆 #2 Won ({p2_name[:12]})" if p2_name else "🏆 #2 Won..."
-    kb.row(
+    # Green Winner buttons (Bot API style="success")
+    w1_label = f"🏆 #1 Won ({p1_name[:10]})"
+    w2_label = f"🏆 #2 Won ({p2_name[:10]})" if p2_name else "🏆 #2 Won..."
+    rows.append([
+        {"text": w1_label, "callback_data": f"win_slot:{match_id}:1", "style": "success"},
+        {"text": w2_label, "callback_data": f"win_slot:{match_id}:2", "style": "success"},
+    ])
+    fallback.row(
         InlineKeyboardButton(w1_label, callback_data=f"win_slot:{match_id}:1"),
         InlineKeyboardButton(w2_label, callback_data=f"win_slot:{match_id}:2"),
     )
-    return kb
+
+    return {"inline_keyboard": rows}, fallback
+
+
+def send_table_message(chat_id: int, reply_to_id: int, text: str, match_id: int, p1_name: str, p2_name: str | None, status: str):
+    payload, fallback = build_table_markup_payload(match_id, p1_name, p2_name, status)
+    try:
+        return bot._post(
+            "sendMessage",
+            {
+                "chat_id": chat_id,
+                "reply_to_message_id": reply_to_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+                "reply_markup": json.dumps(payload),
+            },
+        )
+    except Exception:
+        return bot.send_message(
+            chat_id,
+            text,
+            reply_to_message_id=reply_to_id,
+            reply_markup=fallback,
+            disable_web_page_preview=True,
+        )
+
+
+def edit_table_message(chat_id: int, message_id: int, text: str, match_id: int, p1_name: str, p2_name: str | None, status: str):
+    payload, fallback = build_table_markup_payload(match_id, p1_name, p2_name, status)
+    try:
+        return bot._post(
+            "editMessageText",
+            {
+                "chat_id": chat_id,
+                "message_id": message_id,
+                "text": text,
+                "parse_mode": "HTML",
+                "disable_web_page_preview": True,
+                "reply_markup": json.dumps(payload),
+            },
+        )
+    except Exception:
+        return bot.edit_message_text(
+            text,
+            chat_id=chat_id,
+            message_id=message_id,
+            reply_markup=fallback if status != "CLOSED" else None,
+            disable_web_page_preview=True,
+        )
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -456,8 +522,7 @@ def cmd_table(message):
     match_id = cursor.lastrowid
 
     card = build_table_card(match_id, amount, rule_text, p1_name, p2_name, status=status)
-    kb = build_table_keyboard(match_id, p1_name, p2_name, status=status)
-    bot.reply_to(message, card, reply_markup=kb, disable_web_page_preview=True)
+    send_table_message(message.chat.id, message.message_id, card, match_id, p1_name, p2_name, status)
 
 
 @bot.message_handler(commands=["add", "cut"])
@@ -575,17 +640,7 @@ def on_callback(call):
         conn.commit()
 
         live_card = build_table_card(match_id, amount, rule_text, c_name, p2_name, status="LIVE")
-        kb = build_table_keyboard(match_id, c_name, p2_name, status="LIVE")
-        try:
-            bot.edit_message_text(
-                live_card,
-                chat_id=call.message.chat.id,
-                message_id=call.message.message_id,
-                reply_markup=kb,
-                disable_web_page_preview=True,
-            )
-        except Exception:
-            pass
+        edit_table_message(call.message.chat.id, call.message.message_id, live_card, match_id, c_name, p2_name, "LIVE")
         bot.answer_callback_query(call.id, f"🔥 {p2_name} joined! Table LIVE.")
         return
 
@@ -609,10 +664,7 @@ def on_callback(call):
         closed_card = build_table_card(
             match_id, amount, rule_text, c_name, opp_name, status="CLOSED", winner_name=winner_name
         )
-        try:
-            bot.edit_message_text(closed_card, chat_id=call.message.chat.id, message_id=call.message.message_id)
-        except Exception:
-            pass
+        edit_table_message(call.message.chat.id, call.message.message_id, closed_card, match_id, c_name, opp_name, "CLOSED")
         bot.answer_callback_query(call.id, f"{winner_name} ✅")
         return
 
@@ -622,7 +674,7 @@ def on_callback(call):
         conn.commit()
         try:
             bot.edit_message_text(
-                f"🛑💜❤️ <b>{BRAND_NAME}</b> — Table <code>#{match_id}</code> cancel ho gaya.",
+                f"🛑 <b>{BRAND_NAME}</b> — Table <code>#{match_id}</code> cancel ho gaya.",
                 chat_id=call.message.chat.id,
                 message_id=call.message.message_id,
             )
