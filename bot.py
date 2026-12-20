@@ -165,7 +165,6 @@ def parse_target_and_amount(text: str):
 
 
 def extract_mentions_and_amount(parts: list[str]):
-    """Parse /table or /challenge with 0, 1, or 2 @mentions/names + amount."""
     amt_idx = next((i for i in range(1, len(parts)) if parts[i].isdigit()), None)
     if amt_idx is None:
         return None, [], ""
@@ -322,8 +321,9 @@ def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winne
         bot.send_message(chat_id, "⚠️ Yeh match pehle hi close ho chuka hai.", reply_to_message_id=reply_to_msg_id)
         return
 
-    commission = max(1, round(amount * 0.10))
-    payout = (amount * 2) - commission
+    pool = amount * 2
+    commission = max(1, round(pool * 0.10))
+    payout = pool - commission
 
     cursor.execute(
         "UPDATE balances SET balance = balance + ?, wins = wins + 1 WHERE user_id = ?",
@@ -411,6 +411,9 @@ def cmd_table(message):
     if len(targets) >= 2:
         p1_id, p1_name = targets[0][0], targets[0][1]
         p2_id, p2_name = targets[1][0], targets[1][1]
+        if p2_id == p1_id or (p2_name or "").strip().lower() == (p1_name or "").strip().lower():
+            bot.reply_to(message, "⚠️ Ek hi player W1 aur W2 dono nahi ho sakta. Doosra @username ya naam do.")
+            return
         status = "LIVE"
     elif len(targets) == 1:
         p1_id, p1_name = targets[0][0], targets[0][1]
@@ -489,7 +492,6 @@ def cmd_balance(message):
 
 @bot.message_handler(func=lambda m: bool(m.text and re.fullmatch(r"(?i)w\s*[12]", m.text.strip())))
 def cmd_w_shortcut(message):
-    """Support 'w 1' / 'w 2' on a replied table card or latest active match."""
     slot = int(re.findall(r"[12]", message.text.strip())[0])
     cursor.execute(
         """
@@ -548,12 +550,13 @@ def on_callback(call):
         if status != "OPEN":
             bot.answer_callback_query(call.id, "Table ab OPEN nahi hai.", show_alert=True)
             return
-        if user.id == c_id:
-            bot.answer_callback_query(call.id, "⚠️ Host khud apne table ko join nahi kar sakta.", show_alert=True)
-            return
 
         w_user = get_wallet(user.id)
         p2_name = w_user["name"]
+        if user.id == c_id or p2_name.strip().lower() == (c_name or "").strip().lower():
+            bot.answer_callback_query(call.id, "⚠️ Same player apne hi table ko join nahi kar sakta.", show_alert=True)
+            return
+
         cursor.execute(
             "UPDATE matches SET opponent_id = ?, opponent_name = ?, status = 'LIVE' WHERE match_id = ?",
             (user.id, p2_name, match_id),
