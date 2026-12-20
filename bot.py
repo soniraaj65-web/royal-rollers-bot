@@ -189,28 +189,49 @@ def build_table_card(
     p1_disp = f"{p1_name} ✅" if (winner_name and winner_name == p1_name) else p1_name
     if p2_name:
         p2_disp = f"{p2_name} ✅" if (winner_name and winner_name == p2_name) else p2_name
+        slot_state = f"<code>{amount}</code> ✅ <b>full</b>"
     else:
-        p2_disp = "<i>Waiting for join...</i>"
+        p2_disp = "<i>Waiting...</i>"
+        slot_state = f"<code>{amount}</code> 🟢 <b>open</b>"
 
-    status_badge = (
-        "🟢 <b>OPEN</b>"
-        if status == "OPEN"
-        else ("🟡 <b>LIVE</b>" if status == "LIVE" else "🔒 <b>CLOSED</b>")
-    )
-    win_line = f"👑💚 <b>Winner:</b> <b>{winner_name} ✅</b>\n" if winner_name else ""
+    if status == "CLOSED":
+        slot_state = f"<code>{amount}</code> 🔒 <b>closed</b>"
+
+    win_line = f"\n👑 <b>Winner:</b> <b>{winner_name} ✅</b>" if winner_name else ""
 
     return (
-        f"🌈✨💖 <b>{BRAND_NAME}</b> 💖✨🌈\n"
-        f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"🎲💎 <b>TABLE #<code>{match_id}</code></b>  |  {status_badge}\n"
-        f"💚💰 <b>Entry Fee:</b> <code>₹{amount}</code>\n"
-        f"📜🩵 <b>Rules:</b> <i>{rule_text}</i>\n"
-        f"🧡 <b>W1:</b> <b>{p1_disp}</b>  🆚  💜 <b>W2:</b> <b>{p2_disp}</b>\n"
+        f"🎲 <b>{BRAND_NAME}</b>  <code>#{match_id}</code>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"(1). <b>{p1_disp}</b>\n"
+        f"(2). <b>{p2_disp}</b>\n"
+        f"{slot_state}\n"
+        f"<i>{rule_text}</i>"
         f"{win_line}"
-        f"🏁🩷 <b>Win Cmd:</b> <code>/win {match_id}</code> (ya <code>w 1</code> / <code>w 2</code>)\n"
-        f"📲💛 <b>QR / Pay:</b> <a href='{PAY_LINK}'>Tap to Pay</a>\n"
-        f"━━━━━━━━━━━━━━━━━━━━━━"
     )
+
+
+def build_table_keyboard(
+    match_id: int,
+    p1_name: str,
+    p2_name: str | None = None,
+    status: str = "OPEN",
+):
+    kb = InlineKeyboardMarkup()
+    if status == "CLOSED":
+        return kb
+
+    if status == "OPEN" and not p2_name:
+        kb.add(InlineKeyboardButton("⚔️ Join Table", callback_data=f"join:{match_id}"))
+
+    kb.add(InlineKeyboardButton("🛑 Cancel This Table", callback_data=f"cancel:{match_id}"))
+
+    w1_label = f"🏆 #1 Won ({p1_name[:12]})"
+    w2_label = f"🏆 #2 Won ({p2_name[:12]})" if p2_name else "🏆 #2 Won..."
+    kb.row(
+        InlineKeyboardButton(w1_label, callback_data=f"win_slot:{match_id}:1"),
+        InlineKeyboardButton(w2_label, callback_data=f"win_slot:{match_id}:2"),
+    )
+    return kb
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -435,17 +456,7 @@ def cmd_table(message):
     match_id = cursor.lastrowid
 
     card = build_table_card(match_id, amount, rule_text, p1_name, p2_name, status=status)
-    kb = InlineKeyboardMarkup()
-    if status == "OPEN":
-        kb.add(
-            InlineKeyboardButton("⚔️💚 Join Table", callback_data=f"join:{match_id}"),
-            InlineKeyboardButton("🛑❤️ Cancel", callback_data=f"cancel:{match_id}"),
-        )
-    else:
-        kb.add(
-            InlineKeyboardButton(f"👑 W1: {p1_name}", callback_data=f"win_slot:{match_id}:1"),
-            InlineKeyboardButton(f"👑 W2: {p2_name}", callback_data=f"win_slot:{match_id}:2"),
-        )
+    kb = build_table_keyboard(match_id, p1_name, p2_name, status=status)
     bot.reply_to(message, card, reply_markup=kb, disable_web_page_preview=True)
 
 
@@ -564,11 +575,7 @@ def on_callback(call):
         conn.commit()
 
         live_card = build_table_card(match_id, amount, rule_text, c_name, p2_name, status="LIVE")
-        kb = InlineKeyboardMarkup()
-        kb.add(
-            InlineKeyboardButton(f"👑 W1: {c_name}", callback_data=f"win_slot:{match_id}:1"),
-            InlineKeyboardButton(f"👑 W2: {p2_name}", callback_data=f"win_slot:{match_id}:2"),
-        )
+        kb = build_table_keyboard(match_id, c_name, p2_name, status="LIVE")
         try:
             bot.edit_message_text(
                 live_card,
