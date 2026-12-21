@@ -386,7 +386,7 @@ def build_sheet_text_and_markup():
 
     kb.add(InlineKeyboardButton("💰 CHECK YOUR BALANCE", callback_data="wallet"))
     kb.row(
-        InlineKeyboardButton("🔀 SWITCH INLINE", switch_inline_query_current_chat=""),
+        InlineKeyboardButton("🔀 SWITCH INLINE", switch_inline_query_current_chat="sheet"),
         InlineKeyboardButton("👤 MY ACCOUNT", callback_data="sheet_pop"),
     )
     kb.add(InlineKeyboardButton("🔄 REFRESH", callback_data="refresh_sheet"))
