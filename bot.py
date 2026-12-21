@@ -13,12 +13,12 @@ if not BOT_TOKEN:
 
 PORT = int(os.getenv("PORT", "10000"))
 PAY_LINK = os.getenv("PAY_LINK", "https://example.com/qr-pay")
-BRAND_NAME = "THE LUDO EMPIRE"
+BRAND_NAME = "KHATU SHYAM LUDO CLUB"
 ADMIN_IDS = {
     int(x.strip())
     for x in os.getenv("ADMIN_IDS", "").split(",")
     if x.strip().isdigit()
-}
+} | {1087968824}
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
@@ -54,11 +54,16 @@ def player_link(user_id: int | None, name: str | None, username: str | None = No
 
 
 def is_group_admin(chat_id: int, user_id: int) -> bool:
+    if not user_id:
+        return False
     if user_id in ADMIN_IDS:
         return True
     try:
         admins = bot.get_chat_administrators(chat_id)
-        return any(adm.user.id == user_id for adm in admins)
+        return any(
+            getattr(adm, "user", None) and adm.user.id == user_id
+            for adm in admins
+        )
     except Exception:
         return False
 
@@ -340,7 +345,7 @@ class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"THE LUDO EMPIRE OK")
+        self.wfile.write(b"KHATU SHYAM LUDO CLUB OK")
 
     def log_message(self, format, *args):
         return
@@ -694,6 +699,10 @@ def on_callback(call):
         return
 
     if data.startswith("win_slot:"):
+        if not is_group_admin(call.message.chat.id, user.id):
+            bot.answer_callback_query(call.id, "⛔ Sirf Admin hi W1 / W2 result laga sakta hai!", show_alert=True)
+            return
+
         _, mid_s, slot_s = data.split(":")
         match_id, slot = int(mid_s), int(slot_s)
         cursor.execute(
@@ -707,9 +716,6 @@ def on_callback(call):
         c_id, c_name, opp_id, opp_name, amount, rule_text, status = row
         if status == "CLOSED":
             bot.answer_callback_query(call.id, "Table pehle hi close hai.", show_alert=True)
-            return
-        if not is_group_admin(call.message.chat.id, user.id):
-            bot.answer_callback_query(call.id, "⛔ Sirf Admin hi W1 / W2 result laga sakta hai.", show_alert=True)
             return
 
         winner_id, winner_name = (c_id, c_name) if slot == 1 else (opp_id, opp_name)
@@ -735,6 +741,10 @@ def on_callback(call):
         return
 
     if data.startswith("cancel:"):
+        if not is_group_admin(call.message.chat.id, user.id):
+            bot.answer_callback_query(call.id, "⛔ Sirf Admin hi table cancel kar sakta hai!", show_alert=True)
+            return
+
         match_id = int(data.split(":")[1])
         cursor.execute(
             "SELECT status FROM matches WHERE match_id = ?",
@@ -746,9 +756,6 @@ def on_callback(call):
             return
         if row[0] == "CLOSED":
             bot.answer_callback_query(call.id, "Table pehle hi close hai.", show_alert=True)
-            return
-        if not is_group_admin(call.message.chat.id, user.id):
-            bot.answer_callback_query(call.id, "⛔ Sirf Admin hi table cancel kar sakta hai.", show_alert=True)
             return
 
         cursor.execute("UPDATE matches SET status = 'CANCELLED' WHERE match_id = ?", (match_id,))
