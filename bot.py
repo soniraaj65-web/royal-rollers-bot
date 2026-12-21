@@ -51,6 +51,9 @@ def player_link(user_id: int | None, name: str | None, username: str | None = No
         return f'<a href="https://t.me/{clean_uname}">{safe_name}</a>'
     if user_id and user_id > 0:
         return f'<a href="tg://user?id={user_id}">{safe_name}</a>'
+    slug = re.sub(r"[^A-Za-z0-9_]", "", safe_name)
+    if slug:
+        return f'<a href="https://t.me/{slug}">{safe_name}</a>'
     return f"<b>{safe_name}</b>"
 
 
