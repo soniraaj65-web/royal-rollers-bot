@@ -14,6 +14,7 @@ if not BOT_TOKEN:
 
 PORT = int(os.getenv("PORT", "10000"))
 PAY_LINK = os.getenv("PAY_LINK", "https://example.com/qr-pay")
+DB_PATH = os.getenv("DB_PATH", "ludo_empire.db").strip() or "ludo_empire.db"
 BRAND_NAME = "KHATU SHYAM LUDO CLUB"
 ADMIN_IDS = {
     int(x.strip())
@@ -23,8 +24,13 @@ ADMIN_IDS = {
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
-conn = sqlite3.connect("ludo_empire.db", check_same_thread=False)
+db_dir = os.path.dirname(DB_PATH)
+if db_dir:
+    os.makedirs(db_dir, exist_ok=True)
+
+conn = sqlite3.connect(DB_PATH, check_same_thread=False)
 cursor = conn.cursor()
+db_lock = threading.Lock()
 
 
 def display_name(user) -> str:
@@ -39,8 +45,9 @@ def display_name(user) -> str:
 def get_username_for_id(user_id: int | None) -> str | None:
     if not user_id:
         return None
-    cursor.execute("SELECT username FROM balances WHERE user_id = ?", (user_id,))
-    row = cursor.fetchone()
+    with db_lock:
+        cursor.execute("SELECT username FROM balances WHERE user_id = ?", (user_id,))
+        row = cursor.fetchone()
     return row[0] if row and row[0] else None
 
 
@@ -70,70 +77,73 @@ def is_group_admin(chat_id: int, user_id: int) -> bool:
 
 
 def init_db():
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS matches (
-            match_id INTEGER PRIMARY KEY AUTOINCREMENT,
-            chat_id INTEGER NOT NULL,
-            amount INTEGER NOT NULL,
-            rule_text TEXT NOT NULL,
-            creator_id INTEGER NOT NULL,
-            creator_name TEXT NOT NULL,
-            opponent_id INTEGER,
-            opponent_name TEXT,
-            status TEXT DEFAULT 'OPEN',
-            winner_id INTEGER,
-            winner_name TEXT
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS balances (
-            user_id INTEGER PRIMARY KEY,
-            player_name TEXT,
-            username TEXT,
-            balance INTEGER DEFAULT 0,
-            wins INTEGER DEFAULT 0,
-            losses INTEGER DEFAULT 0
-        )
-    """)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS pinned_sheets (
-            chat_id INTEGER PRIMARY KEY,
-            message_id INTEGER NOT NULL
-        )
-    """)
-    cursor.execute("PRAGMA table_info(balances)")
-    b_cols = [r[1] for r in cursor.fetchall()]
-    if "username" not in b_cols:
-        cursor.execute("ALTER TABLE balances ADD COLUMN username TEXT")
+    with db_lock:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS matches (
+                match_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                amount INTEGER NOT NULL,
+                rule_text TEXT NOT NULL,
+                creator_id INTEGER NOT NULL,
+                creator_name TEXT NOT NULL,
+                opponent_id INTEGER,
+                opponent_name TEXT,
+                status TEXT DEFAULT 'OPEN',
+                winner_id INTEGER,
+                winner_name TEXT
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS balances (
+                user_id INTEGER PRIMARY KEY,
+                player_name TEXT,
+                username TEXT,
+                balance INTEGER DEFAULT 0,
+                wins INTEGER DEFAULT 0,
+                losses INTEGER DEFAULT 0
+            )
+        """)
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS pinned_sheets (
+                chat_id INTEGER PRIMARY KEY,
+                message_id INTEGER NOT NULL
+            )
+        """)
+        cursor.execute("PRAGMA table_info(balances)")
+        b_cols = [r[1] for r in cursor.fetchall()]
+        if "username" not in b_cols:
+            cursor.execute("ALTER TABLE balances ADD COLUMN username TEXT")
 
-    cursor.execute("PRAGMA table_info(matches)")
-    m_cols = [r[1] for r in cursor.fetchall()]
-    if "winner_name" not in m_cols:
-        cursor.execute("ALTER TABLE matches ADD COLUMN winner_name TEXT")
-    conn.commit()
+        cursor.execute("PRAGMA table_info(matches)")
+        m_cols = [r[1] for r in cursor.fetchall()]
+        if "winner_name" not in m_cols:
+            cursor.execute("ALTER TABLE matches ADD COLUMN winner_name TEXT")
+        conn.commit()
 
 
 def ensure_user(user):
     uid = user.id
     name = display_name(user)
     uname = (getattr(user, "username", None) or "").strip().lstrip("@").lower()
-    cursor.execute(
-        "INSERT OR IGNORE INTO balances (user_id, player_name, username, balance) VALUES (?, ?, ?, 0)",
-        (uid, name, uname or None),
-    )
-    cursor.execute(
-        "UPDATE balances SET player_name = ?, username = COALESCE(?, username) WHERE user_id = ?",
-        (name, uname or None, uid),
-    )
-    conn.commit()
+    with db_lock:
+        cursor.execute(
+            "INSERT OR IGNORE INTO balances (user_id, player_name, username, balance) VALUES (?, ?, ?, 0)",
+            (uid, name, uname or None),
+        )
+        cursor.execute(
+            "UPDATE balances SET player_name = ?, username = COALESCE(?, username) WHERE user_id = ?",
+            (name, uname or None, uid),
+        )
+        conn.commit()
 
 
 def get_wallet(user_id: int):
-    cursor.execute(
-        "SELECT player_name, username, balance, wins, losses FROM balances WHERE user_id = ?",
-        (user_id,),
-    )
-    row = cursor.fetchone()
+    with db_lock:
+        cursor.execute(
+            "SELECT player_name, username, balance, wins, losses FROM balances WHERE user_id = ?",
+            (user_id,),
+        )
+        row = cursor.fetchone()
     if row:
         return {
             "name": row[0] or "Player",
@@ -150,57 +160,58 @@ def get_or_create_target(query: str):
     if not q:
         return None
 
-    if q.isdigit():
-        uid = int(q)
+    with db_lock:
+        if q.isdigit():
+            uid = int(q)
+            cursor.execute(
+                "SELECT user_id, player_name, username, balance FROM balances WHERE user_id = ?",
+                (uid,),
+            )
+            row = cursor.fetchone()
+            if row:
+                return row
+            cursor.execute(
+                "INSERT OR IGNORE INTO balances (user_id, player_name, username, balance) VALUES (?, ?, NULL, 0)",
+                (uid, f"Player {uid}"),
+            )
+            conn.commit()
+            return (uid, f"Player {uid}", None, 0)
+
+        uname = q.lstrip("@").lower()
         cursor.execute(
-            "SELECT user_id, player_name, username, balance FROM balances WHERE user_id = ?",
-            (uid,),
+            "SELECT user_id, player_name, username, balance FROM balances WHERE LOWER(username) = ?",
+            (uname,),
         )
         row = cursor.fetchone()
         if row:
             return row
+
+        low = q.lower()
+        cursor.execute("SELECT user_id, player_name, username, balance FROM balances")
+        rows = cursor.fetchall()
+        for r in rows:
+            if r[1] and r[1].lower() == low:
+                return r
+        for r in rows:
+            if r[1] and low in r[1].lower():
+                return r
+
+        synth_id = -abs(hash(uname) % 900_000_000 + 100_000_000)
         cursor.execute(
-            "INSERT OR IGNORE INTO balances (user_id, player_name, username, balance) VALUES (?, ?, NULL, 0)",
-            (uid, f"Player {uid}"),
+            "SELECT user_id, player_name, username, balance FROM balances WHERE user_id = ?",
+            (synth_id,),
+        )
+        existing = cursor.fetchone()
+        if existing:
+            return existing
+
+        clean_name = q.lstrip("@")
+        cursor.execute(
+            "INSERT OR IGNORE INTO balances (user_id, player_name, username, balance) VALUES (?, ?, ?, 0)",
+            (synth_id, clean_name, uname),
         )
         conn.commit()
-        return (uid, f"Player {uid}", None, 0)
-
-    uname = q.lstrip("@").lower()
-    cursor.execute(
-        "SELECT user_id, player_name, username, balance FROM balances WHERE LOWER(username) = ?",
-        (uname,),
-    )
-    row = cursor.fetchone()
-    if row:
-        return row
-
-    low = q.lower()
-    cursor.execute("SELECT user_id, player_name, username, balance FROM balances")
-    rows = cursor.fetchall()
-    for r in rows:
-        if r[1] and r[1].lower() == low:
-            return r
-    for r in rows:
-        if r[1] and low in r[1].lower():
-            return r
-
-    synth_id = -abs(hash(uname) % 900_000_000 + 100_000_000)
-    cursor.execute(
-        "SELECT user_id, player_name, username, balance FROM balances WHERE user_id = ?",
-        (synth_id,),
-    )
-    existing = cursor.fetchone()
-    if existing:
-        return existing
-
-    clean_name = q.lstrip("@")
-    cursor.execute(
-        "INSERT OR IGNORE INTO balances (user_id, player_name, username, balance) VALUES (?, ?, ?, 0)",
-        (synth_id, clean_name, uname),
-    )
-    conn.commit()
-    return (synth_id, clean_name, uname, 0)
+        return (synth_id, clean_name, uname, 0)
 
 
 def parse_target_and_amount(text: str):
@@ -349,12 +360,17 @@ def edit_table_message(chat_id: int, message_id: int, text: str, match_id: int, 
 
 
 def build_sheet_text_and_markup():
-    cursor.execute(
-        "SELECT player_name, username, balance, wins, losses FROM balances ORDER BY balance DESC, wins DESC"
-    )
-    rows = cursor.fetchall()
+    with db_lock:
+        conn.commit()
+        cursor.execute(
+            "SELECT player_name, username, balance, wins, losses FROM balances ORDER BY balance DESC, wins DESC"
+        )
+        rows = cursor.fetchall()
+
+    kb = InlineKeyboardMarkup()
     if not rows:
-        return "📭 Sheet abhi khali hai! <code>/add @user 500</code> se shuru karo.", InlineKeyboardMarkup()
+        kb.add(InlineKeyboardButton("🔄 REFRESH", callback_data="refresh_sheet"))
+        return "📭 Sheet abhi khali hai! <code>/add @user 500</code> se shuru karo.", kb
 
     lines = [f"<b>{BRAND_NAME}</b>", ""]
     for i, (pname, uname, bal, w, l) in enumerate(rows, 1):
@@ -364,7 +380,6 @@ def build_sheet_text_and_markup():
     lines.append("")
     lines.append(f"Total Members: {len(rows)}")
 
-    kb = InlineKeyboardMarkup()
     kb.add(InlineKeyboardButton("💰 CHECK YOUR BALANCE", callback_data="wallet"))
     kb.row(
         InlineKeyboardButton("🔀 SWITCH INLINE", switch_inline_query_current_chat=""),
@@ -378,8 +393,9 @@ def sync_pinned_sheet(chat_id: int, force_new: bool = False, reply_to_message=No
     msg, kb = build_sheet_text_and_markup()
     chunk = msg[:3900]
 
-    cursor.execute("SELECT message_id FROM pinned_sheets WHERE chat_id = ?", (chat_id,))
-    row = cursor.fetchone()
+    with db_lock:
+        cursor.execute("SELECT message_id FROM pinned_sheets WHERE chat_id = ?", (chat_id,))
+        row = cursor.fetchone()
     existing_msg_id = row[0] if row else None
 
     if existing_msg_id and not force_new:
@@ -400,25 +416,29 @@ def sync_pinned_sheet(chat_id: int, force_new: bool = False, reply_to_message=No
     else:
         sent = bot.send_message(chat_id, chunk, reply_markup=kb, disable_web_page_preview=True)
 
-    cursor.execute(
-        "INSERT OR REPLACE INTO pinned_sheets (chat_id, message_id) VALUES (?, ?)",
-        (chat_id, sent.message_id),
-    )
-    conn.commit()
+    with db_lock:
+        cursor.execute(
+            "INSERT OR REPLACE INTO pinned_sheets (chat_id, message_id) VALUES (?, ?)",
+            (chat_id, sent.message_id),
+        )
+        conn.commit()
 
-    chat = bot.get_chat(chat_id)
-    if getattr(chat, "type", "") in ("group", "supergroup"):
-        try:
-            bot.unpin_all_chat_messages(chat_id)
-        except Exception:
-            pass
-        try:
-            bot.pin_chat_message(chat_id, sent.message_id, disable_notification=True)
-        except Exception:
-            bot.send_message(
-                chat_id,
-                "📌 <i>Auto-pin ke liye bot ko group mein Pin Messages permission de do.</i>",
-            )
+    try:
+        chat = bot.get_chat(chat_id)
+        if getattr(chat, "type", "") in ("group", "supergroup"):
+            try:
+                bot.unpin_all_chat_messages(chat_id)
+            except Exception:
+                pass
+            try:
+                bot.pin_chat_message(chat_id, sent.message_id, disable_notification=True)
+            except Exception:
+                bot.send_message(
+                    chat_id,
+                    "📌 <i>Auto-pin ke liye bot ko group mein Pin Messages permission de do.</i>",
+                )
+    except Exception:
+        pass
 
 
 class HealthHandler(BaseHTTPRequestHandler):
@@ -484,11 +504,12 @@ def cmd_wallet(message):
 def cmd_sheets(message):
     sync_pinned_sheet(message.chat.id, force_new=True, reply_to_message=message)
 def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winner_id: int, winner_name: str):
-    cursor.execute(
-        "SELECT amount, creator_id, creator_name, opponent_id, opponent_name, rule_text, status FROM matches WHERE match_id = ?",
-        (match_id,),
-    )
-    row = cursor.fetchone()
+    with db_lock:
+        cursor.execute(
+            "SELECT amount, creator_id, creator_name, opponent_id, opponent_name, rule_text, status FROM matches WHERE match_id = ?",
+            (match_id,),
+        )
+        row = cursor.fetchone()
     if not row:
         bot.send_message(chat_id, "❌ Table ID nahi mila.", reply_to_message_id=reply_to_msg_id)
         return
@@ -501,18 +522,19 @@ def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winne
     commission = max(1, round(pool * 0.10))
     payout = pool - commission
 
-    cursor.execute(
-        "UPDATE balances SET balance = balance + ?, wins = wins + 1 WHERE user_id = ?",
-        (payout, winner_id),
-    )
-    loser_id = opp_id if winner_id == c_id else c_id
-    if loser_id and loser_id != winner_id:
-        cursor.execute("UPDATE balances SET losses = losses + 1 WHERE user_id = ?", (loser_id,))
-    cursor.execute(
-        "UPDATE matches SET status = 'CLOSED', winner_id = ?, winner_name = ? WHERE match_id = ?",
-        (winner_id, winner_name, match_id),
-    )
-    conn.commit()
+    with db_lock:
+        cursor.execute(
+            "UPDATE balances SET balance = balance + ?, wins = wins + 1 WHERE user_id = ?",
+            (payout, winner_id),
+        )
+        loser_id = opp_id if winner_id == c_id else c_id
+        if loser_id and loser_id != winner_id:
+            cursor.execute("UPDATE balances SET losses = losses + 1 WHERE user_id = ?", (loser_id,))
+        cursor.execute(
+            "UPDATE matches SET status = 'CLOSED', winner_id = ?, winner_name = ? WHERE match_id = ?",
+            (winner_id, winner_name, match_id),
+        )
+        conn.commit()
 
     result_msg = (
         f"🏆🌈💛 <b>{BRAND_NAME} — RESULT #<code>{match_id}</code></b> 💛🌈🏆\n"
@@ -529,15 +551,16 @@ def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winne
 
 @bot.message_handler(commands=["matches"])
 def cmd_matches(message):
-    cursor.execute(
-        """
-        SELECT match_id, amount, creator_id, creator_name, opponent_id, opponent_name, status, winner_id, winner_name
-        FROM matches
-        WHERE status IN ('OPEN', 'LIVE', 'CLOSED')
-        ORDER BY match_id DESC LIMIT 15
-        """
-    )
-    rows = cursor.fetchall()
+    with db_lock:
+        cursor.execute(
+            """
+            SELECT match_id, amount, creator_id, creator_name, opponent_id, opponent_name, status, winner_id, winner_name
+            FROM matches
+            WHERE status IN ('OPEN', 'LIVE', 'CLOSED')
+            ORDER BY match_id DESC LIMIT 15
+            """
+        )
+        rows = cursor.fetchall()
     if not rows:
         bot.reply_to(message, "🎲🌈 Koi table nahi hai. <code>/table 100</code> se lagao!")
         return
@@ -606,15 +629,16 @@ def cmd_table(message):
         p2_id, p2_name = None, None
         status = "OPEN"
 
-    cursor.execute(
-        """
-        INSERT INTO matches (chat_id, amount, rule_text, creator_id, creator_name, opponent_id, opponent_name, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (message.chat.id, amount, rule_text, p1_id, p1_name, p2_id, p2_name, status),
-    )
-    conn.commit()
-    match_id = cursor.lastrowid
+    with db_lock:
+        cursor.execute(
+            """
+            INSERT INTO matches (chat_id, amount, rule_text, creator_id, creator_name, opponent_id, opponent_name, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (message.chat.id, amount, rule_text, p1_id, p1_name, p2_id, p2_name, status),
+        )
+        conn.commit()
+        match_id = cursor.lastrowid
 
     card = build_table_card(
         match_id, amount, rule_text, p1_name, p2_name, status=status, p1_id=p1_id, p2_id=p2_id
@@ -651,8 +675,9 @@ def cmd_balance(message):
         uid, pname, uname, curr_bal = get_or_create_target(name_query)
 
     new_bal = (curr_bal or 0) + amount if is_add else (curr_bal or 0) - amount
-    cursor.execute("UPDATE balances SET balance = ? WHERE user_id = ?", (new_bal, uid))
-    conn.commit()
+    with db_lock:
+        cursor.execute("UPDATE balances SET balance = ? WHERE user_id = ?", (new_bal, uid))
+        conn.commit()
 
     badge = "💚✨ <b>ADDED</b>" if is_add else "🧡✂️ <b>CUT</b>"
     tag = f" <code>@{uname}</code>" if uname else ""
@@ -671,16 +696,17 @@ def cmd_w_shortcut(message):
         return
 
     slot = int(re.findall(r"[12]", message.text.strip())[0])
-    cursor.execute(
-        """
-        SELECT match_id, creator_id, creator_name, opponent_id, opponent_name
-        FROM matches
-        WHERE chat_id = ? AND status IN ('OPEN', 'LIVE')
-        ORDER BY match_id DESC LIMIT 1
-        """,
-        (message.chat.id,),
-    )
-    row = cursor.fetchone()
+    with db_lock:
+        cursor.execute(
+            """
+            SELECT match_id, creator_id, creator_name, opponent_id, opponent_name
+            FROM matches
+            WHERE chat_id = ? AND status IN ('OPEN', 'LIVE')
+            ORDER BY match_id DESC LIMIT 1
+            """,
+            (message.chat.id,),
+        )
+        row = cursor.fetchone()
     if not row:
         bot.reply_to(message, "⚠️ Koi active table nahi mila.")
         return
@@ -723,11 +749,12 @@ def on_callback(call):
 
     if data.startswith("join:"):
         match_id = int(data.split(":")[1])
-        cursor.execute(
-            "SELECT creator_id, creator_name, opponent_id, opponent_name, amount, rule_text, status FROM matches WHERE match_id = ?",
-            (match_id,),
-        )
-        row = cursor.fetchone()
+        with db_lock:
+            cursor.execute(
+                "SELECT creator_id, creator_name, opponent_id, opponent_name, amount, rule_text, status FROM matches WHERE match_id = ?",
+                (match_id,),
+            )
+            row = cursor.fetchone()
         if not row:
             bot.answer_callback_query(call.id, "Table nahi mila.", show_alert=True)
             return
@@ -742,11 +769,12 @@ def on_callback(call):
             bot.answer_callback_query(call.id, "⚠️ Same player apne hi table ko join nahi kar sakta.", show_alert=True)
             return
 
-        cursor.execute(
-            "UPDATE matches SET opponent_id = ?, opponent_name = ?, status = 'LIVE' WHERE match_id = ?",
-            (user.id, p2_name, match_id),
-        )
-        conn.commit()
+        with db_lock:
+            cursor.execute(
+                "UPDATE matches SET opponent_id = ?, opponent_name = ?, status = 'LIVE' WHERE match_id = ?",
+                (user.id, p2_name, match_id),
+            )
+            conn.commit()
 
         live_card = build_table_card(
             match_id, amount, rule_text, c_name, p2_name, status="LIVE", p1_id=c_id, p2_id=user.id
@@ -762,11 +790,12 @@ def on_callback(call):
 
         _, mid_s, slot_s = data.split(":")
         match_id, slot = int(mid_s), int(slot_s)
-        cursor.execute(
-            "SELECT creator_id, creator_name, opponent_id, opponent_name, amount, rule_text, status FROM matches WHERE match_id = ?",
-            (match_id,),
-        )
-        row = cursor.fetchone()
+        with db_lock:
+            cursor.execute(
+                "SELECT creator_id, creator_name, opponent_id, opponent_name, amount, rule_text, status FROM matches WHERE match_id = ?",
+                (match_id,),
+            )
+            row = cursor.fetchone()
         if not row:
             bot.answer_callback_query(call.id, "Table nahi mila.", show_alert=True)
             return
@@ -803,11 +832,12 @@ def on_callback(call):
             return
 
         match_id = int(data.split(":")[1])
-        cursor.execute(
-            "SELECT status FROM matches WHERE match_id = ?",
-            (match_id,),
-        )
-        row = cursor.fetchone()
+        with db_lock:
+            cursor.execute(
+                "SELECT status FROM matches WHERE match_id = ?",
+                (match_id,),
+            )
+            row = cursor.fetchone()
         if not row:
             bot.answer_callback_query(call.id, "Table nahi mila.", show_alert=True)
             return
@@ -815,8 +845,9 @@ def on_callback(call):
             bot.answer_callback_query(call.id, "Table pehle hi close hai.", show_alert=True)
             return
 
-        cursor.execute("UPDATE matches SET status = 'CANCELLED' WHERE match_id = ?", (match_id,))
-        conn.commit()
+        with db_lock:
+            cursor.execute("UPDATE matches SET status = 'CANCELLED' WHERE match_id = ?", (match_id,))
+            conn.commit()
         try:
             bot.edit_message_text(
                 f"🛑 <b>{BRAND_NAME}</b> — Table <code>#{match_id}</code> cancel ho gaya.",
