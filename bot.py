@@ -3,6 +3,7 @@ import os
 import re
 import sqlite3
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import telebot
 from telebot.types import InlineKeyboardButton, InlineKeyboardMarkup
@@ -51,7 +52,6 @@ def player_link(user_id: int | None, name: str | None, username: str | None = No
     if user_id and user_id > 0:
         return f'<a href="tg://user?id={user_id}">{safe_name}</a>'
     return f"<b>{safe_name}</b>"
-
 
 
 def is_group_admin(chat_id: int, user_id: int) -> bool:
@@ -789,10 +789,34 @@ def cmd_win(message):
     settle_match_winner(message.chat.id, message.message_id, match_id, winner.id, display_name(winner))
 
 
+def prepare_polling():
+    try:
+        bot.remove_webhook()
+    except Exception:
+        pass
+    try:
+        updates = bot.get_updates(timeout=1)
+        if updates:
+            bot.get_updates(offset=updates[-1].update_id + 1, timeout=1)
+    except Exception:
+        pass
+
+
 def main():
     init_db()
     threading.Thread(target=run_health_server, daemon=True).start()
-    bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=25)
+    prepare_polling()
+    while True:
+        try:
+            bot.infinity_polling(skip_pending=True, timeout=30, long_polling_timeout=25)
+            break
+        except Exception as exc:
+            err = str(exc)
+            if "409" in err or "Conflict" in err:
+                time.sleep(8)
+                prepare_polling()
+            else:
+                time.sleep(4)
 
 
 if __name__ == "__main__":
