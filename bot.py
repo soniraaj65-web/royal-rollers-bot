@@ -33,6 +33,10 @@ cursor = conn.cursor()
 db_lock = threading.Lock()
 
 
+def esc_html(text: str | None) -> str:
+    return (text or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def display_name(user) -> str:
     full = " ".join(
         part.strip()
@@ -52,10 +56,10 @@ def get_username_for_id(user_id: int | None) -> str | None:
 
 
 def player_link(user_id: int | None, name: str | None, username: str | None = None) -> str:
-    safe_name = (name or "Player").replace("<", "&lt;").replace(">", "&gt;")
+    safe_name = esc_html(name or "Player")
     clean_uname = (username or get_username_for_id(user_id) or "").strip().lstrip("@")
     if clean_uname:
-        return f'<a href="https://t.me/{clean_uname}">{safe_name}</a>'
+        return f'<a href="https://t.me/{esc_html(clean_uname)}">{safe_name}</a>'
     if user_id and user_id > 0:
         return f'<a href="tg://user?id={user_id}">{safe_name}</a>'
     return f"<b>{safe_name}</b>"
@@ -262,12 +266,12 @@ def build_table_card(
     win_line = f"\n👑 <b>Winner:</b> {player_link(winner_id, winner_name)} ✅" if winner_name else ""
 
     return (
-        f"🎲 <b>{BRAND_NAME}</b>  <code>#{match_id}</code>\n"
+        f"🎲 <b>{esc_html(BRAND_NAME)}</b>  <code>#{match_id}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"(1). {p1_disp}\n"
         f"(2). {p2_disp}\n"
         f"{slot_state}\n"
-        f"<i>{rule_text}</i>"
+        f"<i>{esc_html(rule_text)}</i>"
         f"{win_line}"
     )
 
@@ -372,9 +376,9 @@ def build_sheet_text_and_markup():
         kb.add(InlineKeyboardButton("🔄 REFRESH", callback_data="refresh_sheet"))
         return "📭 Sheet abhi khali hai! <code>/add @user 500</code> se shuru karo.", kb
 
-    lines = [f"<b>{BRAND_NAME}</b>", ""]
+    lines = [f"<b>{esc_html(BRAND_NAME)}</b>", ""]
     for i, (pname, uname, bal, w, l) in enumerate(rows, 1):
-        handle = f"@{uname}" if uname else (pname or "Player")
+        handle = f"@{esc_html(uname)}" if uname else (esc_html(pname) or "Player")
         amt = float(bal or 0)
         lines.append(f"{i}. {handle} -- ₹{amt:,.2f}")
     lines.append("")
@@ -411,10 +415,14 @@ def sync_pinned_sheet(chat_id: int, force_new: bool = False, reply_to_message=No
         except Exception:
             pass
 
-    if reply_to_message is not None:
-        sent = bot.reply_to(reply_to_message, chunk, reply_markup=kb, disable_web_page_preview=True)
-    else:
-        sent = bot.send_message(chat_id, chunk, reply_markup=kb, disable_web_page_preview=True)
+    try:
+        if reply_to_message is not None:
+            sent = bot.reply_to(reply_to_message, chunk, reply_markup=kb, disable_web_page_preview=True)
+        else:
+            sent = bot.send_message(chat_id, chunk, reply_markup=kb, disable_web_page_preview=True)
+    except Exception as e:
+        bot.send_message(chat_id, f"⚠️ Sheet send error: <code>{esc_html(str(e))}</code>")
+        return
 
     with db_lock:
         cursor.execute(
@@ -461,8 +469,8 @@ def cmd_start(message):
     ensure_user(u)
     w = get_wallet(u.id)
     text = (
-        f"🌈👑💖 <b>{BRAND_NAME}</b> 💖👑🌈\n"
-        f"✨🔥 Welcome, <b>{w['name']}</b>! 🔥✨\n"
+        f"🌈👑💖 <b>{esc_html(BRAND_NAME)}</b> 💖👑🌈\n"
+        f"✨🔥 Welcome, <b>{esc_html(w['name'])}</b>! 🔥✨\n"
         f"💚💰 <b>Wallet:</b> <code>₹{w['balance']}</code>  |  🏆 <code>{w['wins']}W</code> / 💔 <code>{w['losses']}L</code>\n\n"
         f"🎮🌈 <b>Quick Commands:</b>\n"
         f"• 🩵 <code>/table 100</code> — Open table\n"
@@ -488,11 +496,11 @@ def cmd_wallet(message):
     u = message.from_user
     ensure_user(u)
     w = get_wallet(u.id)
-    tag = f" <code>@{w['username']}</code>" if w["username"] else ""
+    tag = f" <code>@{esc_html(w['username'])}</code>" if w["username"] else ""
     text = (
-        f"💳🌈✨ <b>{BRAND_NAME} WALLET</b> ✨🌈💳\n"
+        f"💳🌈✨ <b>{esc_html(BRAND_NAME)} WALLET</b> ✨🌈💳\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"🧡👤 <b>Player:</b> <b>{w['name']}</b>{tag}\n"
+        f"🧡👤 <b>Player:</b> <b>{esc_html(w['name'])}</b>{tag}\n"
         f"💚💰 <b>Balance:</b> <code>₹{w['balance']}</code>\n"
         f"🏆✅ <b>Wins:</b> <code>{w['wins']}</code>   |   💔❌ <b>Losses:</b> <code>{w['losses']}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━━━"
@@ -537,7 +545,7 @@ def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winne
         conn.commit()
 
     result_msg = (
-        f"🏆🌈💛 <b>{BRAND_NAME} — RESULT #<code>{match_id}</code></b> 💛🌈🏆\n"
+        f"🏆🌈💛 <b>{esc_html(BRAND_NAME)} — RESULT #<code>{match_id}</code></b> 💛🌈🏆\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
         f"🧡 <b>W1:</b> {player_link(c_id, c_name)}  🆚  💜 <b>W2:</b> {player_link(opp_id, opp_name or 'Player 2')}\n"
         f"👑💚 <b>Winner:</b> {player_link(winner_id, winner_name)} ✅\n"
@@ -593,7 +601,7 @@ def cmd_qr(message):
     kb.add(InlineKeyboardButton("📲🌈 Open QR / Pay", url=PAY_LINK))
     bot.reply_to(
         message,
-        f"🌈📲💎 <b>{BRAND_NAME} PAYMENT</b> 💎📲🌈\n🔗 <a href='{PAY_LINK}'>Tap to Pay / QR Redirect</a>",
+        f"🌈📲💎 <b>{esc_html(BRAND_NAME)} PAYMENT</b> 💎📲🌈\n🔗 <a href='{esc_html(PAY_LINK)}'>Tap to Pay / QR Redirect</a>",
         reply_markup=kb,
     )
 
@@ -680,10 +688,10 @@ def cmd_balance(message):
         conn.commit()
 
     badge = "💚✨ <b>ADDED</b>" if is_add else "🧡✂️ <b>CUT</b>"
-    tag = f" <code>@{uname}</code>" if uname else ""
+    tag = f" <code>@{esc_html(uname)}</code>" if uname else ""
     bot.reply_to(
         message,
-        f"{badge} <code>₹{amount}</code> — <b>{pname} ✅</b>{tag}\n"
+        f"{badge} <code>₹{amount}</code> — <b>{esc_html(pname)} ✅</b>{tag}\n"
         f"💰🌈 <b>New Balance:</b> <code>₹{new_bal}</code>",
     )
     sync_pinned_sheet(message.chat.id, force_new=False)
@@ -850,7 +858,7 @@ def on_callback(call):
             conn.commit()
         try:
             bot.edit_message_text(
-                f"🛑 <b>{BRAND_NAME}</b> — Table <code>#{match_id}</code> cancel ho gaya.",
+                f"🛑 <b>{esc_html(BRAND_NAME)}</b> — Table <code>#{match_id}</code> cancel ho gaya.",
                 chat_id=call.message.chat.id,
                 message_id=call.message.message_id,
             )
