@@ -95,6 +95,12 @@ def init_db():
             losses INTEGER DEFAULT 0
         )
     """)
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS pinned_sheets (
+            chat_id INTEGER PRIMARY KEY,
+            message_id INTEGER NOT NULL
+        )
+    """)
     cursor.execute("PRAGMA table_info(balances)")
     b_cols = [r[1] for r in cursor.fetchall()]
     if "username" not in b_cols:
@@ -342,6 +348,79 @@ def edit_table_message(chat_id: int, message_id: int, text: str, match_id: int, 
         )
 
 
+def build_sheet_text_and_markup():
+    cursor.execute(
+        "SELECT player_name, username, balance, wins, losses FROM balances ORDER BY balance DESC, wins DESC"
+    )
+    rows = cursor.fetchall()
+    if not rows:
+        return "📭 Sheet abhi khali hai! <code>/add @user 500</code> se shuru karo.", InlineKeyboardMarkup()
+
+    lines = [f"<b>{BRAND_NAME}</b>", ""]
+    for i, (pname, uname, bal, w, l) in enumerate(rows, 1):
+        handle = f"@{uname}" if uname else (pname or "Player")
+        amt = float(bal or 0)
+        lines.append(f"{i}. {handle} -- ₹{amt:,.2f}")
+    lines.append("")
+    lines.append(f"Total Members: {len(rows)}")
+
+    kb = InlineKeyboardMarkup()
+    kb.add(InlineKeyboardButton("💰 CHECK YOUR BALANCE", callback_data="wallet"))
+    kb.row(
+        InlineKeyboardButton("🔀 SWITCH INLINE", switch_inline_query_current_chat=""),
+        InlineKeyboardButton("👤 MY ACCOUNT", callback_data="sheet_pop"),
+    )
+    kb.add(InlineKeyboardButton("🔄 REFRESH", callback_data="refresh_sheet"))
+    return "\n".join(lines), kb
+
+
+def sync_pinned_sheet(chat_id: int, force_new: bool = False, reply_to_message=None):
+    msg, kb = build_sheet_text_and_markup()
+    chunk = msg[:3900]
+
+    cursor.execute("SELECT message_id FROM pinned_sheets WHERE chat_id = ?", (chat_id,))
+    row = cursor.fetchone()
+    existing_msg_id = row[0] if row else None
+
+    if existing_msg_id and not force_new:
+        try:
+            bot.edit_message_text(
+                chunk,
+                chat_id=chat_id,
+                message_id=existing_msg_id,
+                reply_markup=kb,
+                disable_web_page_preview=True,
+            )
+            return
+        except Exception:
+            pass
+
+    if reply_to_message is not None:
+        sent = bot.reply_to(reply_to_message, chunk, reply_markup=kb, disable_web_page_preview=True)
+    else:
+        sent = bot.send_message(chat_id, chunk, reply_markup=kb, disable_web_page_preview=True)
+
+    cursor.execute(
+        "INSERT OR REPLACE INTO pinned_sheets (chat_id, message_id) VALUES (?, ?)",
+        (chat_id, sent.message_id),
+    )
+    conn.commit()
+
+    chat = bot.get_chat(chat_id)
+    if getattr(chat, "type", "") in ("group", "supergroup"):
+        try:
+            bot.unpin_all_chat_messages(chat_id)
+        except Exception:
+            pass
+        try:
+            bot.pin_chat_message(chat_id, sent.message_id, disable_notification=True)
+        except Exception:
+            bot.send_message(
+                chat_id,
+                "📌 <i>Auto-pin ke liye bot ko group mein Pin Messages permission de do.</i>",
+            )
+
+
 class HealthHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -403,39 +482,7 @@ def cmd_wallet(message):
 
 @bot.message_handler(commands=["sheets"])
 def cmd_sheets(message):
-    cursor.execute(
-        "SELECT player_name, username, balance, wins, losses FROM balances ORDER BY balance DESC, wins DESC"
-    )
-    rows = cursor.fetchall()
-    if not rows:
-        bot.reply_to(message, "📭🌈 Sheet abhi khali hai! <code>/add @user 500</code> se shuru karo.")
-        return
-
-    lines = [
-        f"📊🌈👑 <b>{BRAND_NAME} — LIVE SHEET</b> 👑🌈📊",
-        "━━━━━━━━━━━━━━━━━━━━━━",
-    ]
-    for i, (pname, uname, bal, w, l) in enumerate(rows, 1):
-        handle = f" <code>@{uname}</code>" if uname else ""
-        medal = "👑🥇" if i == 1 else ("🥈💎" if i == 2 else ("🥉🔥" if i == 3 else "🩵🔹"))
-        lines.append(
-            f"{medal} <b>#{i}</b> <b>{pname or 'Player'}</b>{handle}\n"
-            f"    💚 <code>₹{bal or 0}</code>  •  🏆 <code>{w or 0}W</code>  •  💔 <code>{l or 0}L</code>"
-        )
-
-    msg = "\n".join(lines)
-    sent = None
-    for start in range(0, len(msg), 3800):
-        sent = bot.reply_to(message, msg[start : start + 3800])
-
-    if sent and message.chat.type in ("group", "supergroup"):
-        try:
-            bot.pin_chat_message(message.chat.id, sent.message_id, disable_notification=True)
-        except Exception:
-            bot.send_message(
-                message.chat.id,
-                "📌 <i>Auto-pin ke liye bot ko group mein Pin Messages permission de do.</i>",
-            )
+    sync_pinned_sheet(message.chat.id, force_new=True, reply_to_message=message)
 def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winner_id: int, winner_name: str):
     cursor.execute(
         "SELECT amount, creator_id, creator_name, opponent_id, opponent_name, rule_text, status FROM matches WHERE match_id = ?",
@@ -477,6 +524,7 @@ def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winne
         f"━━━━━━━━━━━━━━━━━━━━━━"
     )
     bot.send_message(chat_id, result_msg, reply_to_message_id=reply_to_msg_id, disable_web_page_preview=True)
+    sync_pinned_sheet(chat_id, force_new=False)
 
 
 @bot.message_handler(commands=["matches"])
@@ -613,6 +661,7 @@ def cmd_balance(message):
         f"{badge} <code>₹{amount}</code> — <b>{pname} ✅</b>{tag}\n"
         f"💰🌈 <b>New Balance:</b> <code>₹{new_bal}</code>",
     )
+    sync_pinned_sheet(message.chat.id, force_new=False)
 
 
 @bot.message_handler(func=lambda m: bool(m.text and re.fullmatch(r"(?i)w\s*[12]", m.text.strip())))
@@ -659,10 +708,17 @@ def on_callback(call):
         return
 
     if data == "sheet_pop":
-        cursor.execute("SELECT player_name, balance FROM balances ORDER BY balance DESC LIMIT 5")
-        top = cursor.fetchall()
-        summary = " | ".join(f"{n or 'P'}: ₹{b or 0}" for n, b in top) or "Empty"
-        bot.answer_callback_query(call.id, f"📊 Top: {summary}", show_alert=True)
+        w = get_wallet(user.id)
+        bot.answer_callback_query(
+            call.id,
+            f"👤 {w['name']} | Bal: ₹{w['balance']} | {w['wins']}W/{w['losses']}L",
+            show_alert=True,
+        )
+        return
+
+    if data == "refresh_sheet":
+        sync_pinned_sheet(call.message.chat.id, force_new=False)
+        bot.answer_callback_query(call.id, "🔄 Sheet updated!")
         return
 
     if data.startswith("join:"):
