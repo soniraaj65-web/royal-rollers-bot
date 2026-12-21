@@ -63,12 +63,6 @@ def is_group_admin(chat_id: int, user_id: int) -> bool:
         return False
 
 
-def is_authorized_for_table(chat_id: int, user_id: int, creator_id: int | None, opponent_id: int | None) -> bool:
-    if is_group_admin(chat_id, user_id):
-        return True
-    return user_id in (creator_id, opponent_id)
-
-
 def init_db():
     cursor.execute("""
         CREATE TABLE IF NOT EXISTS matches (
@@ -280,8 +274,8 @@ def build_table_markup_payload(
     ])
     fallback.add(InlineKeyboardButton("🛑 Cancel This Table", callback_data=f"cancel:{match_id}"))
 
-    w1_label = f"🏆 #1 Won ({p1_name[:10]})"
-    w2_label = f"🏆 #2 Won ({p2_name[:10]})" if p2_name else "🏆 #2 Won..."
+    w1_label = f"🏆 W1: {p1_name[:10]}"
+    w2_label = f"🏆 W2: {p2_name[:10]}" if p2_name else "🏆 W2..."
     rows.append([
         {"text": w1_label, "callback_data": f"win_slot:{match_id}:1", "style": "success"},
         {"text": w2_label, "callback_data": f"win_slot:{match_id}:2", "style": "success"},
@@ -617,6 +611,10 @@ def cmd_balance(message):
 
 @bot.message_handler(func=lambda m: bool(m.text and re.fullmatch(r"(?i)w\s*[12]", m.text.strip())))
 def cmd_w_shortcut(message):
+    if not is_group_admin(message.chat.id, message.from_user.id):
+        bot.reply_to(message, "⛔ Sirf Admin hi W1 / W2 result laga sakta hai.")
+        return
+
     slot = int(re.findall(r"[12]", message.text.strip())[0])
     cursor.execute(
         """
@@ -632,9 +630,6 @@ def cmd_w_shortcut(message):
         bot.reply_to(message, "⚠️ Koi active table nahi mila.")
         return
     match_id, c_id, c_name, opp_id, opp_name = row
-    if not is_authorized_for_table(message.chat.id, message.from_user.id, c_id, opp_id):
-        bot.reply_to(message, "⛔ Sirf Admin ya table ke players result laga sakte hain.")
-        return
     if slot == 1:
         winner_id, winner_name = c_id, c_name
     else:
@@ -713,14 +708,15 @@ def on_callback(call):
         if status == "CLOSED":
             bot.answer_callback_query(call.id, "Table pehle hi close hai.", show_alert=True)
             return
-        if not is_authorized_for_table(call.message.chat.id, user.id, c_id, opp_id):
-            bot.answer_callback_query(call.id, "⛔ Sirf Admin ya is table ke players result laga sakte hain.", show_alert=True)
+        if not is_group_admin(call.message.chat.id, user.id):
+            bot.answer_callback_query(call.id, "⛔ Sirf Admin hi W1 / W2 result laga sakta hai.", show_alert=True)
             return
 
         winner_id, winner_name = (c_id, c_name) if slot == 1 else (opp_id, opp_name)
         if not winner_id:
             bot.answer_callback_query(call.id, "W2 abhi set nahi hai.", show_alert=True)
             return
+
         settle_match_winner(call.message.chat.id, call.message.message_id, match_id, winner_id, winner_name)
         closed_card = build_table_card(
             match_id,
@@ -770,18 +766,16 @@ def on_callback(call):
 
 @bot.message_handler(commands=["win"])
 def cmd_win(message):
+    if not is_group_admin(message.chat.id, message.from_user.id):
+        bot.reply_to(message, "⛔ Sirf Admin hi /win laga sakta hai.")
+        return
+
     parts = message.text.split()
     if len(parts) < 2 or not parts[1].isdigit() or not message.reply_to_message:
         bot.reply_to(message, "⚠️ Winner ke message par reply karke <code>/win 1</code> bhejo (ya <code>w 1</code> / <code>w 2</code>).")
         return
 
     match_id = int(parts[1])
-    cursor.execute("SELECT creator_id, opponent_id FROM matches WHERE match_id = ?", (match_id,))
-    row = cursor.fetchone()
-    if row and not is_authorized_for_table(message.chat.id, message.from_user.id, row[0], row[1]):
-        bot.reply_to(message, "⛔ Sirf Admin ya table ke players result laga sakte hain.")
-        return
-
     winner = message.reply_to_message.from_user
     ensure_user(winner)
     settle_match_winner(message.chat.id, message.message_id, match_id, winner.id, display_name(winner))
