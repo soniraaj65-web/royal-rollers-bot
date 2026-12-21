@@ -46,11 +46,12 @@ def get_username_for_id(user_id: int | None) -> str | None:
 def player_link(user_id: int | None, name: str | None, username: str | None = None) -> str:
     safe_name = (name or "Player").replace("<", "&lt;").replace(">", "&gt;")
     clean_uname = (username or get_username_for_id(user_id) or "").strip().lstrip("@")
-    if user_id and user_id > 0:
-        return f'<a href="tg://user?id={user_id}">{safe_name}</a>'
     if clean_uname:
         return f'<a href="https://t.me/{clean_uname}">{safe_name}</a>'
+    if user_id and user_id > 0:
+        return f'<a href="tg://user?id={user_id}">{safe_name}</a>'
     return f"<b>{safe_name}</b>"
+
 
 
 def is_group_admin(chat_id: int, user_id: int) -> bool:
