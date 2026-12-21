@@ -14,6 +14,11 @@ if not BOT_TOKEN:
 PORT = int(os.getenv("PORT", "10000"))
 PAY_LINK = os.getenv("PAY_LINK", "https://example.com/qr-pay")
 BRAND_NAME = "THE LUDO EMPIRE"
+ADMIN_IDS = {
+    int(x.strip())
+    for x in os.getenv("ADMIN_IDS", "").split(",")
+    if x.strip().isdigit()
+}
 
 bot = telebot.TeleBot(BOT_TOKEN, parse_mode="HTML")
 
@@ -28,6 +33,40 @@ def display_name(user) -> str:
         if part and part.strip()
     )
     return full if full else "Player"
+
+
+def get_username_for_id(user_id: int | None) -> str | None:
+    if not user_id:
+        return None
+    cursor.execute("SELECT username FROM balances WHERE user_id = ?", (user_id,))
+    row = cursor.fetchone()
+    return row[0] if row and row[0] else None
+
+
+def player_link(user_id: int | None, name: str | None, username: str | None = None) -> str:
+    safe_name = (name or "Player").replace("<", "&lt;").replace(">", "&gt;")
+    clean_uname = (username or get_username_for_id(user_id) or "").strip().lstrip("@")
+    if user_id and user_id > 0:
+        return f'<a href="tg://user?id={user_id}">{safe_name}</a>'
+    if clean_uname:
+        return f'<a href="https://t.me/{clean_uname}">{safe_name}</a>'
+    return f"<b>{safe_name}</b>"
+
+
+def is_group_admin(chat_id: int, user_id: int) -> bool:
+    if user_id in ADMIN_IDS:
+        return True
+    try:
+        admins = bot.get_chat_administrators(chat_id)
+        return any(adm.user.id == user_id for adm in admins)
+    except Exception:
+        return False
+
+
+def is_authorized_for_table(chat_id: int, user_id: int, creator_id: int | None, opponent_id: int | None) -> bool:
+    if is_group_admin(chat_id, user_id):
+        return True
+    return user_id in (creator_id, opponent_id)
 
 
 def init_db():
@@ -186,10 +225,15 @@ def build_table_card(
     p2_name: str | None = None,
     status: str = "OPEN",
     winner_name: str | None = None,
+    p1_id: int | None = None,
+    p2_id: int | None = None,
+    winner_id: int | None = None,
 ):
-    p1_disp = f"{p1_name} ✅" if (winner_name and winner_name == p1_name) else p1_name
+    p1_linked = player_link(p1_id, p1_name)
+    p1_disp = f"{p1_linked} ✅" if (winner_name and winner_name == p1_name) else p1_linked
     if p2_name:
-        p2_disp = f"{p2_name} ✅" if (winner_name and winner_name == p2_name) else p2_name
+        p2_linked = player_link(p2_id, p2_name)
+        p2_disp = f"{p2_linked} ✅" if (winner_name and winner_name == p2_name) else p2_linked
         slot_state = f"<code>{amount}</code> ✅ <b>full</b>"
     else:
         p2_disp = "<i>Waiting...</i>"
@@ -198,13 +242,13 @@ def build_table_card(
     if status == "CLOSED":
         slot_state = f"<code>{amount}</code> 🔒 <b>closed</b>"
 
-    win_line = f"\n👑 <b>Winner:</b> <b>{winner_name} ✅</b>" if winner_name else ""
+    win_line = f"\n👑 <b>Winner:</b> {player_link(winner_id, winner_name)} ✅" if winner_name else ""
 
     return (
         f"🎲 <b>{BRAND_NAME}</b>  <code>#{match_id}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
-        f"(1). <b>{p1_disp}</b>\n"
-        f"(2). <b>{p2_disp}</b>\n"
+        f"(1). {p1_disp}\n"
+        f"(2). {p2_disp}\n"
         f"{slot_state}\n"
         f"<i>{rule_text}</i>"
         f"{win_line}"
@@ -227,7 +271,6 @@ def build_table_markup_payload(
         rows.append([{"text": "⚔️ Join Table", "callback_data": f"join:{match_id}"}])
         fallback.add(InlineKeyboardButton("⚔️ Join Table", callback_data=f"join:{match_id}"))
 
-    # Red Cancel button (Bot API style="danger")
     rows.append([
         {
             "text": "🛑 Cancel This Table",
@@ -237,7 +280,6 @@ def build_table_markup_payload(
     ])
     fallback.add(InlineKeyboardButton("🛑 Cancel This Table", callback_data=f"cancel:{match_id}"))
 
-    # Green Winner buttons (Bot API style="success")
     w1_label = f"🏆 #1 Won ({p1_name[:10]})"
     w2_label = f"🏆 #2 Won ({p2_name[:10]})" if p2_name else "🏆 #2 Won..."
     rows.append([
@@ -428,20 +470,20 @@ def settle_match_winner(chat_id: int, reply_to_msg_id: int, match_id: int, winne
     result_msg = (
         f"🏆🌈💛 <b>{BRAND_NAME} — RESULT #<code>{match_id}</code></b> 💛🌈🏆\n"
         f"━━━━━━━━━━━━━━━━━━━━━━\n"
-        f"🧡 <b>W1:</b> <b>{c_name}</b>  🆚  💜 <b>W2:</b> <b>{opp_name or 'Player 2'}</b>\n"
-        f"👑💚 <b>Winner:</b> <b>{winner_name} ✅</b>\n"
+        f"🧡 <b>W1:</b> {player_link(c_id, c_name)}  🆚  💜 <b>W2:</b> {player_link(opp_id, opp_name or 'Player 2')}\n"
+        f"👑💚 <b>Winner:</b> {player_link(winner_id, winner_name)} ✅\n"
         f"💵💚 <b>Payout:</b> <code>₹{payout}</code>\n"
         f"🏦🧡 <b>Commission (10%):</b> <code>₹{commission}</code>\n"
         f"━━━━━━━━━━━━━━━━━━━━━━"
     )
-    bot.send_message(chat_id, result_msg, reply_to_message_id=reply_to_msg_id)
+    bot.send_message(chat_id, result_msg, reply_to_message_id=reply_to_msg_id, disable_web_page_preview=True)
 
 
 @bot.message_handler(commands=["matches"])
 def cmd_matches(message):
     cursor.execute(
         """
-        SELECT match_id, amount, creator_name, opponent_name, status, winner_name
+        SELECT match_id, amount, creator_id, creator_name, opponent_id, opponent_name, status, winner_id, winner_name
         FROM matches
         WHERE status IN ('OPEN', 'LIVE', 'CLOSED')
         ORDER BY match_id DESC LIMIT 15
@@ -453,20 +495,25 @@ def cmd_matches(message):
         return
 
     lines = [f"🔥🌈 <b>TABLES & WINNERS</b> 🌈🔥", "━━━━━━━━━━━━━━━━━━━━━━"]
-    for mid, amt, c_name, opp_name, st, win_name in rows:
-        p1_txt = f"{c_name} ✅" if (win_name and win_name == c_name) else c_name
-        p2_txt = (f"{opp_name} ✅" if (win_name and win_name == opp_name) else opp_name) if opp_name else "Waiting..."
+    for mid, amt, c_id, c_name, opp_id, opp_name, st, win_id, win_name in rows:
+        p1_l = player_link(c_id, c_name)
+        p1_txt = f"{p1_l} ✅" if (win_name and win_name == c_name) else p1_l
+        if opp_name:
+            p2_l = player_link(opp_id, opp_name)
+            p2_txt = f"{p2_l} ✅" if (win_name and win_name == opp_name) else p2_l
+        else:
+            p2_txt = "Waiting..."
         if st == "CLOSED":
             dot = "🔒 CLOSED"
-            extra = f"👑 <b>{win_name or 'Player'} ✅</b>"
+            extra = f"👑 {player_link(win_id, win_name or 'Player')} ✅"
         else:
             dot = "🟢 OPEN" if st == "OPEN" else "🟡 LIVE"
             extra = f"🏁 <code>/win {mid}</code>"
         lines.append(
             f"🎲 <b>TABLE #<code>{mid}</code></b> ({dot}) — 💎 <code>₹{amt}</code>\n"
-            f"    🧡 <b>{p1_txt}</b> 🆚 💜 <b>{p2_txt}</b> | {extra}"
+            f"    🧡 {p1_txt} 🆚 💜 {p2_txt} | {extra}"
         )
-    bot.reply_to(message, "\n".join(lines))
+    bot.reply_to(message, "\n".join(lines), disable_web_page_preview=True)
 
 
 @bot.message_handler(commands=["qr"])
@@ -521,7 +568,9 @@ def cmd_table(message):
     conn.commit()
     match_id = cursor.lastrowid
 
-    card = build_table_card(match_id, amount, rule_text, p1_name, p2_name, status=status)
+    card = build_table_card(
+        match_id, amount, rule_text, p1_name, p2_name, status=status, p1_id=p1_id, p2_id=p2_id
+    )
     send_table_message(message.chat.id, message.message_id, card, match_id, p1_name, p2_name, status)
 
 
@@ -583,6 +632,9 @@ def cmd_w_shortcut(message):
         bot.reply_to(message, "⚠️ Koi active table nahi mila.")
         return
     match_id, c_id, c_name, opp_id, opp_name = row
+    if not is_authorized_for_table(message.chat.id, message.from_user.id, c_id, opp_id):
+        bot.reply_to(message, "⛔ Sirf Admin ya table ke players result laga sakte hain.")
+        return
     if slot == 1:
         winner_id, winner_name = c_id, c_name
     else:
@@ -639,7 +691,9 @@ def on_callback(call):
         )
         conn.commit()
 
-        live_card = build_table_card(match_id, amount, rule_text, c_name, p2_name, status="LIVE")
+        live_card = build_table_card(
+            match_id, amount, rule_text, c_name, p2_name, status="LIVE", p1_id=c_id, p2_id=user.id
+        )
         edit_table_message(call.message.chat.id, call.message.message_id, live_card, match_id, c_name, p2_name, "LIVE")
         bot.answer_callback_query(call.id, f"🔥 {p2_name} joined! Table LIVE.")
         return
@@ -648,21 +702,37 @@ def on_callback(call):
         _, mid_s, slot_s = data.split(":")
         match_id, slot = int(mid_s), int(slot_s)
         cursor.execute(
-            "SELECT creator_id, creator_name, opponent_id, opponent_name, amount, rule_text FROM matches WHERE match_id = ?",
+            "SELECT creator_id, creator_name, opponent_id, opponent_name, amount, rule_text, status FROM matches WHERE match_id = ?",
             (match_id,),
         )
         row = cursor.fetchone()
         if not row:
             bot.answer_callback_query(call.id, "Table nahi mila.", show_alert=True)
             return
-        c_id, c_name, opp_id, opp_name, amount, rule_text = row
+        c_id, c_name, opp_id, opp_name, amount, rule_text, status = row
+        if status == "CLOSED":
+            bot.answer_callback_query(call.id, "Table pehle hi close hai.", show_alert=True)
+            return
+        if not is_authorized_for_table(call.message.chat.id, user.id, c_id, opp_id):
+            bot.answer_callback_query(call.id, "⛔ Sirf Admin ya is table ke players result laga sakte hain.", show_alert=True)
+            return
+
         winner_id, winner_name = (c_id, c_name) if slot == 1 else (opp_id, opp_name)
         if not winner_id:
             bot.answer_callback_query(call.id, "W2 abhi set nahi hai.", show_alert=True)
             return
         settle_match_winner(call.message.chat.id, call.message.message_id, match_id, winner_id, winner_name)
         closed_card = build_table_card(
-            match_id, amount, rule_text, c_name, opp_name, status="CLOSED", winner_name=winner_name
+            match_id,
+            amount,
+            rule_text,
+            c_name,
+            opp_name,
+            status="CLOSED",
+            winner_name=winner_name,
+            p1_id=c_id,
+            p2_id=opp_id,
+            winner_id=winner_id,
         )
         edit_table_message(call.message.chat.id, call.message.message_id, closed_card, match_id, c_name, opp_name, "CLOSED")
         bot.answer_callback_query(call.id, f"{winner_name} ✅")
@@ -670,6 +740,21 @@ def on_callback(call):
 
     if data.startswith("cancel:"):
         match_id = int(data.split(":")[1])
+        cursor.execute(
+            "SELECT status FROM matches WHERE match_id = ?",
+            (match_id,),
+        )
+        row = cursor.fetchone()
+        if not row:
+            bot.answer_callback_query(call.id, "Table nahi mila.", show_alert=True)
+            return
+        if row[0] == "CLOSED":
+            bot.answer_callback_query(call.id, "Table pehle hi close hai.", show_alert=True)
+            return
+        if not is_group_admin(call.message.chat.id, user.id):
+            bot.answer_callback_query(call.id, "⛔ Sirf Admin hi table cancel kar sakta hai.", show_alert=True)
+            return
+
         cursor.execute("UPDATE matches SET status = 'CANCELLED' WHERE match_id = ?", (match_id,))
         conn.commit()
         try:
@@ -691,6 +776,12 @@ def cmd_win(message):
         return
 
     match_id = int(parts[1])
+    cursor.execute("SELECT creator_id, opponent_id FROM matches WHERE match_id = ?", (match_id,))
+    row = cursor.fetchone()
+    if row and not is_authorized_for_table(message.chat.id, message.from_user.id, row[0], row[1]):
+        bot.reply_to(message, "⛔ Sirf Admin ya table ke players result laga sakte hain.")
+        return
+
     winner = message.reply_to_message.from_user
     ensure_user(winner)
     settle_match_winner(message.chat.id, message.message_id, match_id, winner.id, display_name(winner))
